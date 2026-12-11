@@ -1,0 +1,4 @@
+/build/
+/featherproxy
+config.yml
+*.tmp

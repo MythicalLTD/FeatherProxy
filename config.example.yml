@@ -1,0 +1,45 @@
+# /etc/featherproxy/config.yml
+# Only node_id is required. api.token and wireguard.private_key are generated
+# and written back on first start; `featherproxy key` prints the public key
+# the panel needs.
+node_id: node-1
+
+api:
+  host: 127.0.0.1        # 0.0.0.0 when the panel pushes topology over the network
+  port: 8443
+  token: ""              # static bearer token (generated)
+  jwt_secret: ""         # optional: also accept HS256 JWTs signed by the panel
+  metrics_public: false
+  ssl:
+    enabled: false
+    cert: /etc/letsencrypt/live/node.example.com/fullchain.pem
+    key: /etc/letsencrypt/live/node.example.com/privkey.pem
+
+wireguard:
+  interface: fp0
+  mode: auto             # auto | kernel | userspace (wireguard-go)
+  listen_port: 51830     # open this UDP port between nodes
+  mtu: 1420
+  private_key: ""        # generated
+
+docker:
+  socket: unix:///var/run/docker.sock
+  network_prefix: featherproxy_
+  bridge_prefix: fpbr-
+  mtu: 1420
+
+dns:
+  enabled: true
+  port: 53
+  domain: internal
+  ttl: 30
+  upstreams: ["1.1.1.1:53", "1.0.0.1:53"]
+
+system:
+  data: /var/lib/featherproxy
+
+# Optional: pull the topology from FeatherPanel as well as accepting pushes.
+panel:
+  url: ""
+  token: ""
+  poll_interval: 60
