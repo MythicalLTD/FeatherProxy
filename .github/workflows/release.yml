@@ -1,0 +1,215 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to upload .debs to Nexus (e.g. v0.1.0)"
+        required: true
+        type: string
+
+jobs:
+  build-and-release:
+    name: Build and Create Release
+    if: github.event_name == 'push'
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+      packages: write
+    outputs:
+      tag: ${{ github.ref_name }}
+      upload_nexus: ${{ steps.release_state.outputs.upload_nexus }}
+
+    steps:
+      - name: Code Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Test
+        run: go test ./...
+
+      - name: Install nfpm
+        run: |
+          echo 'deb [trusted=yes] https://repo.goreleaser.com/apt/ /' | sudo tee /etc/apt/sources.list.d/goreleaser.list
+          sudo apt-get update
+          sudo apt-get install -y nfpm
+
+      - name: Validate release tag format
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          if [[ ! "${REF}" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid release tag format: ${REF}" >&2
+            exit 1
+          fi
+
+      - name: Set deb version
+        id: deb_version
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Build release binaries and .deb packages
+        env:
+          CGO_ENABLED: 0
+          PACKAGE_CHANNEL: prod
+          VERSION: ${{ steps.deb_version.outputs.version }}
+          SRC_PATH: github.com/mythicalltd/featherproxy
+        run: ./scripts/build-deb.sh
+
+      - name: Extract changelog
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          TAG="${REF#refs/tags/}"
+          sed -n "/^## ${TAG}$/,/^## /{/^## /b;p}" CHANGELOG.md > ./RELEASE_CHANGELOG
+
+      - name: Create checksum and add to changelog
+        run: |
+          SUM="$(cd dist && sha256sum featherproxy_linux_amd64)"
+          SUM2="$(cd dist && sha256sum featherproxy_linux_arm64)"
+          SUM3="$(cd dist && sha256sum featherproxy_${{ steps.deb_version.outputs.version }}_amd64.deb)"
+          SUM4="$(cd dist && sha256sum featherproxy_${{ steps.deb_version.outputs.version }}_arm64.deb)"
+          echo -e "\n#### SHA256 Checksum\n\`\`\`\n$SUM\n$SUM2\n$SUM3\n$SUM4\n\`\`\`\n" >> ./RELEASE_CHANGELOG
+          echo -e "$SUM\n$SUM2\n$SUM3\n$SUM4" > checksums.txt
+
+      # Keep new releases as drafts. If a published release already exists for the tag,
+      # softprops updates it in place; we then upload to Nexus from the after-build job.
+      - name: Create release
+        id: create_release
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          prerelease: ${{ contains(github.ref, 'rc') || contains(github.ref, 'beta') || contains(github.ref, 'alpha') }}
+          body_path: ./RELEASE_CHANGELOG
+          files: |
+            dist/featherproxy_linux_amd64
+            dist/featherproxy_linux_arm64
+            dist/featherproxy_${{ steps.deb_version.outputs.version }}_amd64.deb
+            dist/featherproxy_${{ steps.deb_version.outputs.version }}_arm64.deb
+            checksums.txt
+
+      - name: Detect published release (empty-publish race)
+        id: release_state
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          is_draft="$(gh release view "${{ github.ref_name }}" --repo "${{ github.repository }}" --json isDraft -q .isDraft)"
+          if [ "${is_draft}" = "false" ]; then
+            echo "upload_nexus=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "upload_nexus=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  upload-to-nexus:
+    name: Upload to Nexus APT Repository
+    needs: [build-and-release]
+    # build-and-release is skipped on release/workflow_dispatch; always() lets this job still run.
+    if: |
+      always() && !cancelled() && (
+        github.event_name == 'release' ||
+        github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'push' && needs.build-and-release.result == 'success' && needs.build-and-release.outputs.upload_nexus == 'true')
+      )
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+
+    steps:
+      - name: Resolve release tag
+        id: tag
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "name=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event_name }}" = "release" ]; then
+            echo "name=${{ github.event.release.tag_name }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=${{ needs.build-and-release.outputs.tag }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Code Checkout
+        uses: actions/checkout@v4
+
+      - name: Download .deb release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.tag.outputs.name }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+
+          # When a release is published before tag CI finishes uploading assets,
+          # wait rather than failing immediately.
+          attempts=36
+          delay=10
+          deb_assets=()
+          for ((i=1; i<=attempts; i++)); do
+            mapfile -t deb_assets < <(gh release view "${TAG}" \
+              --repo "${{ github.repository }}" \
+              --json assets \
+              -q '.assets[] | select(.name | endswith(".deb")) | .name')
+
+            if [ "${#deb_assets[@]}" -gt 0 ]; then
+              break
+            fi
+
+            echo "No .deb assets on ${TAG} yet (attempt ${i}/${attempts}); waiting ${delay}s..."
+            sleep "${delay}"
+          done
+
+          if [ "${#deb_assets[@]}" -eq 0 ]; then
+            echo "No .deb assets found on release ${TAG} after waiting"
+            exit 1
+          fi
+
+          for asset in "${deb_assets[@]}"; do
+            gh release download "${TAG}" \
+              --repo "${{ github.repository }}" \
+              --pattern "${asset}" \
+              --dir dist
+          done
+
+      - name: Upload .deb packages to Nexus
+        env:
+          NEXUS_USERNAME: ${{ secrets.NEXUS_USERNAME }}
+          NEXUS_PASSWORD: ${{ secrets.NEXUS_PASSWORD }}
+          NEXUS_HOST: https://apt.mythicalsystems.org
+          NEXUS_REPOSITORY: MythicalSystems
+        run: |
+          set -euo pipefail
+
+          if [ -z "${NEXUS_USERNAME}" ] || [ -z "${NEXUS_PASSWORD}" ]; then
+            echo "NEXUS_USERNAME and NEXUS_PASSWORD secrets must be configured"
+            exit 1
+          fi
+
+          shopt -s nullglob
+          deb_files=(dist/*.deb)
+
+          if [ "${#deb_files[@]}" -eq 0 ]; then
+            echo "No .deb files to upload"
+            exit 1
+          fi
+
+          for deb_file in "${deb_files[@]}"; do
+            case "$(basename "${deb_file}")" in
+              featherproxy-dev_*)
+                echo "Skipping unexpected -dev package on prod release: ${deb_file}"
+                continue
+                ;;
+            esac
+            set +e
+            ./scripts/nexus-upload-deb.sh "${deb_file}"
+            status=$?
+            set -e
+            if [ "${status}" -eq 1 ]; then
+              exit 1
+            fi
+          done

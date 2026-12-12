@@ -51,6 +51,50 @@ FeatherProxy agent on every node; each agent reconciles its own machine to it.
 
 ## Install
 
+FeatherProxy is published to the MythicalSystems apt repository in two
+channels: `featherproxy` (releases from `v*` tags) and `featherproxy-dev`
+(a build of every push to `main`). They conflict, so installing one replaces
+the other.
+
+If the node already has the repository for FeatherWings, skip to the install
+step. Otherwise add the key and the repository:
+
+```bash
+sudo apt-get update && sudo apt-get install -y ca-certificates curl gnupg
+sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://apt.mythicalsystems.org/repository/keys/public.gpg \
+  | sudo gpg --dearmor -o /etc/apt/keyrings/mythicalsystems.gpg
+sudo chmod a+r /etc/apt/keyrings/mythicalsystems.gpg
+ARCH="$(dpkg --print-architecture)"
+echo "deb [arch=${ARCH} signed-by=/etc/apt/keyrings/mythicalsystems.gpg] https://apt.mythicalsystems.org/repository/MythicalSystems/ stable main" \
+  | sudo tee /etc/apt/sources.list.d/mythicalsystems.list
+```
+
+Install a channel:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y featherproxy        # releases
+# or
+sudo apt-get install -y featherproxy-dev    # nightly
+```
+
+Then put the node's configuration in `/etc/featherproxy/config.yml` (FeatherPanel
+shows it under Admin > Private networks > Mesh nodes; an annotated example is in
+`/usr/share/doc/featherproxy/config.example.yml`) and start the agent:
+
+```bash
+sudo systemctl enable --now featherproxy
+```
+
+Upgrades keep the configuration and restart the service:
+
+```bash
+sudo apt-get update && sudo apt-get install --only-upgrade featherproxy
+```
+
+### From source
+
 ```bash
 make build
 install -m 0755 build/featherproxy_linux_amd64 /usr/local/bin/featherproxy
@@ -60,6 +104,10 @@ featherproxy key        # prints the WireGuard public key for the panel
 cp contrib/systemd/featherproxy.service /etc/systemd/system/
 systemctl enable --now featherproxy
 ```
+
+`./scripts/build-deb.sh` builds the `.deb` packages locally (needs
+[nfpm](https://nfpm.goreleaser.com/); `PACKAGE_CHANNEL=dev` for
+`featherproxy-dev`).
 
 Open UDP `51830` between nodes. The API listens on `127.0.0.1:8443` by
 default; set `api.host` to reach it from the panel (and enable `api.ssl`).

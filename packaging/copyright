@@ -1,0 +1,9 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: FeatherProxy
+Upstream-Contact: MythicalSystems <support@mythicalsystems.org>
+Source: https://github.com/mythicalltd/featherproxy
+
+Files: *
+Copyright: MythicalSystems
+License: Proprietary
+ All rights reserved.

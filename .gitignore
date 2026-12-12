@@ -2,3 +2,5 @@
 /featherproxy
 config.yml
 *.tmp
+/dist/
+packaging/changelog.yaml

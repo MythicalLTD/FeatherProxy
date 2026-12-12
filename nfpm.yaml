@@ -1,0 +1,73 @@
+name: "${NFPM_NAME}"
+arch: "${NFPM_ARCH}"
+platform: linux
+version: "${NFPM_VERSION}"
+section: net
+priority: optional
+maintainer: MythicalSystems <support@mythicalsystems.org>
+vendor: MythicalSystems
+description: |-
+  FeatherProxy private network agent for FeatherWings nodes.
+   FeatherProxy joins FeatherWings nodes into a WireGuard mesh and gives game
+   server containers private Docker networks, internal DNS and an optional L4
+   proxy, without exposing ports. It pulls its topology from FeatherPanel or
+   accepts pushes through FeatherWings.
+homepage: https://github.com/mythicalltd/featherproxy
+license: Proprietary
+changelog: packaging/changelog.yaml
+depends:
+  - docker-ce | docker.io
+  - iptables
+  - systemd
+  - ca-certificates
+recommends:
+  - featherwings | featherwings-dev
+suggests:
+  - wireguard-tools
+conflicts:
+  - "${NFPM_CONFLICT}"
+replaces:
+  - "${NFPM_CONFLICT}"
+provides:
+  - featherproxy-agent
+
+deb:
+  fields:
+    Bugs: https://github.com/mythicalltd/featherproxy/issues
+    Vcs-Browser: https://github.com/mythicalltd/featherproxy
+    Vcs-Git: https://github.com/mythicalltd/featherproxy.git
+
+contents:
+  - src: dist/featherproxy
+    dst: /usr/local/bin/featherproxy
+    file_info:
+      mode: 0755
+  - src: packaging/featherproxy.service
+    dst: /lib/systemd/system/featherproxy.service
+    file_info:
+      mode: 0644
+  - src: config.example.yml
+    dst: /usr/share/doc/featherproxy/config.example.yml
+    file_info:
+      mode: 0644
+  - src: packaging/copyright
+    dst: /usr/share/doc/featherproxy/copyright
+    file_info:
+      mode: 0644
+  - src: packaging/README.Debian
+    dst: /usr/share/doc/featherproxy/README.Debian
+    file_info:
+      mode: 0644
+  - dst: /etc/featherproxy
+    type: dir
+    file_info:
+      mode: 0755
+  - dst: /var/lib/featherproxy
+    type: dir
+    file_info:
+      mode: 0700
+
+scripts:
+  preinstall: packaging/preinstall.sh
+  postinstall: packaging/postinstall.sh
+  preremove: packaging/preremove.sh

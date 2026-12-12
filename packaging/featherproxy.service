@@ -1,0 +1,23 @@
+[Unit]
+Description=FeatherProxy private network agent
+Documentation=https://github.com/mythicalltd/featherproxy
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+PartOf=docker.service
+ConditionPathExists=/etc/featherproxy/config.yml
+
+[Service]
+User=root
+WorkingDirectory=/etc/featherproxy
+LimitNOFILE=65536
+ExecStart=/usr/local/bin/featherproxy --config /etc/featherproxy/config.yml
+Restart=on-failure
+RestartSec=5s
+StartLimitInterval=180
+StartLimitBurst=30
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
